@@ -10,24 +10,48 @@ const list=t=>rows.filter(r=>t==='banners'?r.tipo==='paginas'&&r.dados.chave==='
 const pic=x=>safe(x)?'<img src="'+safe(x)+'" alt="">':'';
 const galleryPhotos=d=>Array.isArray(d.galeria)?d.galeria.filter(x=>typeof x==='string'&&safe(x)):[];
 const dojoCard=r=>'<article class="card dojo-card"><div class="dojo-logo">'+(safe(r.dados.logo)?'<img src="'+safe(r.dados.logo)+'" alt="" loading="lazy">':'<span aria-hidden="true">FNKSI</span>')+'</div><h2>'+esc(r.dados.nome)+'</h2><a class="dojo-open" href="#dojo/'+esc(r.id)+'">Conhecer dojo →</a></article>';
+let galleryCleanup=()=>{};
 function mountDojoGallery(d){
   const el=document.querySelector('#dojo-gallery'),photos=galleryPhotos(d);
   if(!el||!photos.length)return;
-  let i=0,paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.innerHTML='<h2>Galeria de fotos</h2><div class="dojo-gallery-frame"><img alt="Foto da galeria"></div>'+(photos.length>1?'<div class="slide-controls"><button type="button" data-prev aria-label="Foto anterior">‹</button><span data-count></span><button type="button" data-next aria-label="Próxima foto">›</button><button type="button" data-pause></button></div>':'');
-  const image=el.querySelector('img'),count=el.querySelector('[data-count]'),pause=el.querySelector('[data-pause]');
-  function show(){image.src=photos[i];image.alt='Foto '+(i+1)+' de '+photos.length+' — '+(d.nome||'Dojo');if(count)count.textContent=(i+1)+' / '+photos.length;if(pause){pause.textContent=paused?'Reproduzir':'Pausar';pause.setAttribute('aria-pressed',String(paused))}}
-  el.querySelector('[data-prev]')?.addEventListener('click',()=>{i=(i+photos.length-1)%photos.length;show()});
-  el.querySelector('[data-next]')?.addEventListener('click',()=>{i=(i+1)%photos.length;show()});
-  pause?.addEventListener('click',()=>{paused=!paused;show()});
-  show();
-  if(photos.length>1)sliderTimer=setInterval(()=>{if(!el.isConnected){clearInterval(sliderTimer);return}if(!paused&&!el.matches(':hover')&&!el.contains(document.activeElement)&&!document.hidden){i=(i+1)%photos.length;show()}},5000);
+  let paused=matchMedia('(prefers-reduced-motion: reduce)').matches,repeatCount=0;
+  el.innerHTML='<div class="dojo-gallery-heading"><h2>Galeria de fotos</h2><button type="button" data-pause></button></div><div class="dojo-gallery-window" aria-label="Fotos do dojo"><div class="dojo-gallery-track"></div></div>';
+  const viewport=el.querySelector('.dojo-gallery-window'),track=el.querySelector('.dojo-gallery-track'),pause=el.querySelector('[data-pause]');
+  let observer;
+  function setSpeed(){
+    const group=track.firstElementChild;
+    if(group)track.style.setProperty('--gallery-duration',Math.max(8,group.getBoundingClientRect().width/48)+'s');
+  }
+  function rebuild(){
+    const width=document.documentElement.clientWidth;
+    viewport.style.setProperty('--gallery-width',width+'px');
+    // Each photo is at least 140px wide, plus a 12px gap.
+    // A complete group must be at least as wide as the visible window.
+    const count=Math.max(1,Math.ceil((width+152)/(photos.length*152)));
+    if(count===repeatCount){setSpeed();return}
+    repeatCount=count;
+    observer?.disconnect();
+    const group=hidden=>'<div class="dojo-gallery-group"'+(hidden?' aria-hidden="true"':'')+'>'+Array.from({length:count},(_,copy)=>photos.map((src,i)=>'<img src="'+safe(src)+'" alt="'+(hidden||copy?'':esc('Foto '+(i+1)+' de '+(d.nome||'Dojo')))+'"'+(!hidden&&copy?' aria-hidden="true"':'')+' decoding="async">').join('')).join('')+'</div>';
+    track.innerHTML=group(false)+group(true);
+    setSpeed();
+    if(typeof ResizeObserver==='function'){observer=new ResizeObserver(setSpeed);observer.observe(track.firstElementChild)}
+  }
+  function toggle(){
+    el.classList.toggle('is-paused',paused);
+    pause.textContent=paused?'Reproduzir':'Pausar';
+    pause.setAttribute('aria-pressed',String(paused));
+    if(!paused)viewport.scrollLeft=0;
+  }
+  pause.addEventListener('click',()=>{paused=!paused;toggle()});
+  rebuild();toggle();
+  window.addEventListener('resize',rebuild);
+  galleryCleanup=()=>{observer?.disconnect();window.removeEventListener('resize',rebuild);galleryCleanup=()=>{}};
 }
 const card=r=>'<article class="card">'+pic(r.dados.imagem||r.dados.logo)+'<h2>'+esc(r.dados.titulo||r.dados.nome)+'</h2><p>'+esc(r.dados.texto||r.dados.descricao||r.dados.cidade)+'</p><p>'+esc(r.dados.data)+' '+esc(r.dados.local)+'</p>'+(r.tipo==='dojos'?'<a href="#dojo/'+esc(r.id)+'">Conhecer dojo →</a>':'')+'</article>';
 async function load(){if(db){const {data,error}=await db.from('conteudo').select('*');if(error)throw error;rows=data||[];const home=rows.find(r=>r.tipo==='paginas'&&r.dados.chave==='inicio')?.dados||{};const brand=[home.logo,home.imagem].find(x=>safe(x));const headerLogo=document.querySelector('#logo');if(headerLogo&&brand)headerLogo.src=brand;}else rows=demo;}
 function mountSlider(){const el=document.querySelector('#home-slider');if(!el)return;const slides=list('banners').filter(r=>r.dados.situacao==='ativo').sort((a,b)=>(Number(a.dados.ordem)||0)-(Number(b.dados.ordem)||0));if(!slides.length){const home=list('paginas').find(r=>r.dados.chave==='inicio')?.dados||{};slides.push({dados:{titulo:'Destaques FNKSI',texto:'Acompanhe as novidades e atividades da federação.',imagem:home.logo||home.imagem}},{dados:{titulo:'Faça parte da FNKSI',texto:'Conheça nossos dojos e participe das atividades da federação.'}})}let i=0,paused=false;el.className='slider';el.setAttribute('aria-label','Destaques da federação');function show(){const d=slides[i].dados;el.innerHTML='<div class="slide">'+pic(d.imagem)+'<div class="slide-copy"><h2>'+esc(d.titulo)+'</h2><p>'+esc(d.texto)+'</p></div></div>'+(slides.length>1?'<div class="slide-controls"><button aria-label="Anterior" data-prev>‹</button><span>'+(i+1)+' / '+slides.length+'</span><button aria-label="Próximo" data-next>›</button><button data-pause>'+(paused?'Reproduzir':'Pausar')+'</button></div>':'');el.querySelector('[data-prev]')?.addEventListener('click',()=>{i=(i+slides.length-1)%slides.length;show()});el.querySelector('[data-next]')?.addEventListener('click',()=>{i=(i+1)%slides.length;show()});el.querySelector('[data-pause]')?.addEventListener('click',()=>{paused=!paused;show()})}paused=matchMedia('(prefers-reduced-motion: reduce)').matches;show();if(slides.length>1)sliderTimer=setInterval(()=>{if(!el.isConnected){clearInterval(sliderTimer);return}if(!paused&&!el.matches(':hover')&&!el.contains(document.activeElement)){i=(i+1)%slides.length;show()}},5000)}
 function page(t, fallback){let r=list('paginas').find(x=>x.dados.chave===t);return r?'<h1>'+esc(r.dados.titulo)+'</h1>'+pic(r.dados.imagem)+'<p>'+esc(r.dados.texto)+'</p>':'<h1>'+fallback+'</h1>';}
-let sliderTimer;function render(){clearInterval(sliderTimer);let route=location.hash.slice(1)||'inicio';if(route==='admin'){admin();return}if(route.startsWith('dojo/')){let r=list('dojos').find(x=>x.id===route.slice(5));if(!r){app.textContent='Dojo não encontrado';return}let d=r.dados;app.innerHTML='<a href="#dojos">← Dojos</a><h1>'+esc(d.nome)+'</h1>'+pic(d.logo)+'<p>'+esc(d.cidade)+'</p><p>'+esc(d.descricao)+'</p><div class="card">'+pic(d.foto)+'<h2>'+esc(d.mestre)+'</h2><p>'+esc(d.graduacao)+'</p><p>'+esc(d.biografia)+'</p></div>'+(galleryPhotos(d).length?'<section id="dojo-gallery" class="dojo-gallery" aria-label="Galeria de fotos"></section>':'')+'<h2>Alunos filiados</h2>'+list('alunos').filter(a=>a.dados.dojo===r.id&&a.dados.publico==='sim'&&a.dados.situacao==='ativo').map(a=>'<div class="card">'+esc(a.dados.nome)+' · '+esc(a.dados.graduacao)+'</div>').join('');mountDojoGallery(d);return}
+let sliderTimer;function render(){clearInterval(sliderTimer);galleryCleanup();let route=location.hash.slice(1)||'inicio';if(route==='admin'){admin();return}if(route.startsWith('dojo/')){let r=list('dojos').find(x=>x.id===route.slice(5));if(!r){app.textContent='Dojo não encontrado';return}let d=r.dados;app.innerHTML='<a href="#dojos">← Dojos</a><h1>'+esc(d.nome)+'</h1>'+pic(d.logo)+'<p>'+esc(d.cidade)+'</p><p>'+esc(d.descricao)+'</p><div class="card">'+pic(d.foto)+'<h2>'+esc(d.mestre)+'</h2><p>'+esc(d.graduacao)+'</p><p>'+esc(d.biografia)+'</p></div>'+(galleryPhotos(d).length?'<section id="dojo-gallery" class="dojo-gallery" aria-label="Galeria de fotos"></section>':'')+'<h2>Alunos filiados</h2>'+list('alunos').filter(a=>a.dados.dojo===r.id&&a.dados.publico==='sim'&&a.dados.situacao==='ativo').map(a=>'<div class="card">'+esc(a.dados.nome)+' · '+esc(a.dados.graduacao)+'</div>').join('');mountDojoGallery(d);return}
 if(route==='dojos'){app.innerHTML=page('dojos','Dojos filiados')+'<div class="dojo-grid">'+list('dojos').map(dojoCard).join('')+'</div>';return}
 if(route==='inicio'){app.innerHTML='<section class="hero">'+page('inicio','Tradição. Disciplina. União.')+'<p>Federação Nacional de Karatê Shorin-Ryu Interestilos</p><a href="#dojos">Conheça nossos dojos →</a></section><div id="home-slider"></div><h2>Eventos</h2><div class="grid">'+list('eventos').map(card).join('')+'</div>';mountSlider();return}
 if(route==='filie'){app.innerHTML=page('filie','Filie-se')+'<form id="join"><label>Nome<input name="nome" required></label><label>E-mail<input name="email" type="email" required></label><label>Telefone / WhatsApp (obrigatório)<input name="telefone" type="tel" autocomplete="tel" placeholder="(00) 90000-0000" required></label><label>Dojo<input name="dojo" required></label><label>Mensagem<textarea name="texto"></textarea></label><button>Enviar solicitação</button></form>';document.querySelector('#join').onsubmit=async e=>{e.preventDefault();if(!db)return alert('Banco de dados ainda não configurado');let dados=Object.fromEntries(new FormData(e.target));if(dados.telefone.replace(/\D/g,'').length<10||dados.telefone.replace(/\D/g,'').length>13){alert('Informe um telefone válido com DDD.');return}dados.situacao='pendente';dados.recebido_em=new Date().toISOString();let {error}=await db.from('conteudo').insert({tipo:'solicitacoes',dados});alert(error?error.message:'Solicitação enviada');if(!error)e.target.reset()};return}
